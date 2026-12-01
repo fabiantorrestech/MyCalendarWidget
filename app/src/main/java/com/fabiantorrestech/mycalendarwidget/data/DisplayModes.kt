@@ -36,7 +36,7 @@ object DisplayModes {
             Settings.Secure.getInt(resolver, DALTONIZER, -1) == MONOCHROMACY)
             .also { Log.d(TAG, "System grayscale is ${if (it) "on" else "off"}") }
     } catch (e: SecurityException) {
-        Log.w(TAG, "System grayscale setting is not readable; Auto stays on Color", e)
+        Log.w(TAG, "System grayscale setting is not readable; Auto stays on Color (${e.javaClass.simpleName})")
         false
     }
 

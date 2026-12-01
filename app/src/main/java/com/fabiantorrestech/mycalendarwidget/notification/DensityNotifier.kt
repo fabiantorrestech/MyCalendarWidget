@@ -115,7 +115,7 @@ object DensityNotifier {
             if (alsoWidget) updateFollowedWidget(context.applicationContext)
             if (alsoWidget || widgetAlreadyDrawn) TickGate.markPairRefreshed()
         } catch (e: Exception) {
-            Log.w(TAG, "Notification refresh failed", e)
+            Log.w(TAG, "Notification refresh failed (${e.javaClass.simpleName})")
         }
     }
 
@@ -134,7 +134,7 @@ object DensityNotifier {
             updateFollowedWidget(context.applicationContext)
             TickGate.markPairRefreshed()
         } catch (e: Exception) {
-            Log.w(TAG, "Notification repost failed", e)
+            Log.w(TAG, "Notification repost failed (${e.javaClass.simpleName})")
         }
     }
 
