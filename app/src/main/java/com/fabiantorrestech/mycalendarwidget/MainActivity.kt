@@ -4,67 +4,44 @@ import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.core.app.NotificationManagerCompat
-import com.fabiantorrestech.mycalendarwidget.data.WidgetStyle
-import com.fabiantorrestech.mycalendarwidget.ui.NotificationSettingsCard
-import com.fabiantorrestech.mycalendarwidget.ui.NotificationSettingsViewModel
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Widgets
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import com.fabiantorrestech.mycalendarwidget.data.WidgetSummary
+import androidx.core.app.NotificationManagerCompat
+import com.fabiantorrestech.mycalendarwidget.data.AutoBackup
+import com.fabiantorrestech.mycalendarwidget.data.SettingsUiPrefs
+import com.fabiantorrestech.mycalendarwidget.data.WidgetStyle
+import com.fabiantorrestech.mycalendarwidget.ui.AppSettingsScreen
+import com.fabiantorrestech.mycalendarwidget.ui.HomeScreen
+import com.fabiantorrestech.mycalendarwidget.ui.HowToAddDialog
+import com.fabiantorrestech.mycalendarwidget.ui.NotificationScreen
+import com.fabiantorrestech.mycalendarwidget.ui.NotificationSettingsCard
+import com.fabiantorrestech.mycalendarwidget.ui.NotificationSettingsViewModel
+import com.fabiantorrestech.mycalendarwidget.ui.RestoreTargetDialog
 import com.fabiantorrestech.mycalendarwidget.ui.SettingsActivity
+import com.fabiantorrestech.mycalendarwidget.ui.WhatsNewDialog
 import com.fabiantorrestech.mycalendarwidget.ui.WidgetListViewModel
+import com.fabiantorrestech.mycalendarwidget.ui.label
 import com.fabiantorrestech.mycalendarwidget.ui.theme.MyCalendarWidgetTheme
+
+/** The app's screens outside a widget's editor. */
+private enum class AppScreen { HOME, NOTIFICATION, APP_SETTINGS }
 
 class MainActivity : ComponentActivity() {
 
@@ -120,39 +97,104 @@ class MainActivity : ComponentActivity() {
         ).show()
     }
 
-    @OptIn(ExperimentalMaterial3Api::class)
+    /** Whether BridgeCal may read calendars; re-checked every time the app comes back. */
+    private var calendarAllowed by mutableStateOf(false)
+
+    private val calendarPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { refreshCalendarAccess() }
+
+    private fun refreshCalendarAccess() {
+        calendarAllowed = checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** Asks once; when already allowed (or asked before), opens the app's system settings instead. */
+    private fun onCalendarAccess() {
+        if (!calendarAllowed && !shouldShowRequestPermissionRationale(Manifest.permission.READ_CALENDAR)) {
+            calendarPermissionLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+        } else {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            )
+        }
+    }
+
+    private fun openWidget(appWidgetId: Int, importUri: Uri? = null) {
+        val intent = Intent(this, SettingsActivity::class.java)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+        if (importUri != null) intent.putExtra(SettingsActivity.EXTRA_IMPORT_URI, importUri.toString())
+        startActivity(intent)
+    }
+
+    private val versionName: String? by lazy {
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             MyCalendarWidgetTheme {
-                var showWidgetList by rememberSaveable { mutableStateOf(false) }
+                val context = LocalContext.current
                 val widgets by widgetListViewModel.widgets.collectAsState()
                 val notificationPrefs by notificationViewModel.prefs.collectAsState()
-                val sheetState = rememberModalBottomSheetState()
-                val context = LocalContext.current
+                var screen by rememberSaveable { mutableStateOf(AppScreen.HOME) }
+                var showHowToAdd by rememberSaveable { mutableStateOf(false) }
+                var showWhatsNew by rememberSaveable { mutableStateOf(false) }
+                var restoreUri by rememberSaveable { mutableStateOf<String?>(null) }
+                var autoBackupEnabled by remember { mutableStateOf(SettingsUiPrefs.autoBackupEnabled(context)) }
+                var autoBackupFolder by remember { mutableStateOf(AutoBackup.folderLabel(context)) }
 
-                LaunchedEffect(Unit) {
-                    widgetListViewModel.load()
+                val folderLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocumentTree()
+                ) { uri: Uri? ->
+                    uri?.let {
+                        // Keep the grant across reboots and app restarts; Save may run months later.
+                        context.contentResolver.takePersistableUriPermission(
+                            it,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                        SettingsUiPrefs.setAutoBackupTree(context, it)
+                        autoBackupFolder = AutoBackup.folderLabel(context)
+                    }
+                }
+                val restoreLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocument()
+                ) { uri: Uri? ->
+                    uri ?: return@rememberLauncherForActivityResult
+                    // Keep read access while the chosen widget's editor loads the file.
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    if (widgets.size == 1) {
+                        openWidget(widgets.first().appWidgetId, uri)
+                    } else {
+                        restoreUri = uri.toString()
+                    }
                 }
 
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    topBar = {
-                        TopAppBar(
-                            title = { Text("BridgeCal") },
-                            actions = {
-                                IconButton(onClick = { showWidgetList = true }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Widgets,
-                                        contentDescription = "Manage widgets"
-                                    )
-                                }
-                            }
-                        )
-                    }
-                ) { innerPadding ->
-                    OnboardingScreen(modifier = Modifier.padding(innerPadding)) {
+                val followed = widgets.firstOrNull { it.appWidgetId == notificationPrefs.followedWidgetId }
+                val notificationSummary = when {
+                    !notificationPrefs.enabled -> "Off"
+                    followed != null -> "Uses ${followed.label()}'s settings"
+                    else -> "On"
+                }
+                val backupSummary = if (autoBackupEnabled) "Auto-saves when you tap Save" else "Auto-backup is off"
+
+                if (screen != AppScreen.HOME) BackHandler { screen = AppScreen.HOME }
+
+                when (screen) {
+                    AppScreen.HOME -> HomeScreen(
+                        widgets = widgets,
+                        notificationSummary = notificationSummary,
+                        notificationOn = notificationPrefs.enabled,
+                        backupSummary = backupSummary,
+                        onOpenWidget = { openWidget(it) },
+                        onOpenNotification = { screen = AppScreen.NOTIFICATION },
+                        onOpenAppSettings = { screen = AppScreen.APP_SETTINGS },
+                        onHowToAdd = { showHowToAdd = true }
+                    )
+                    AppScreen.NOTIFICATION -> NotificationScreen(onBack = { screen = AppScreen.HOME }) {
                         NotificationSettingsCard(
                             prefs = notificationPrefs,
                             widgets = widgets,
@@ -169,23 +211,37 @@ class MainActivity : ComponentActivity() {
                             onRepost = ::repostNotification
                         )
                     }
+                    AppScreen.APP_SETTINGS -> AppSettingsScreen(
+                        calendarAllowed = calendarAllowed,
+                        onCalendarAccess = ::onCalendarAccess,
+                        notificationSummary = notificationSummary,
+                        onOpenNotification = { screen = AppScreen.NOTIFICATION },
+                        autoBackupEnabled = autoBackupEnabled,
+                        backupFolderLabel = autoBackupFolder,
+                        onAutoBackupChange = {
+                            autoBackupEnabled = it
+                            SettingsUiPrefs.setAutoBackupEnabled(context, it)
+                        },
+                        onChooseBackupFolder = { folderLauncher.launch(null) },
+                        onRestore = { restoreLauncher.launch(arrayOf("application/json")) },
+                        onHowToAdd = { showHowToAdd = true },
+                        onWhatsNew = { showWhatsNew = true },
+                        versionName = versionName,
+                        onBack = { screen = AppScreen.HOME }
+                    )
+                }
 
-                    if (showWidgetList) {
-                        ModalBottomSheet(
-                            onDismissRequest = { showWidgetList = false },
-                            sheetState = sheetState
-                        ) {
-                            WidgetListContent(
-                                widgets = widgets,
-                                onWidgetTap = { widgetId ->
-                                    val intent = Intent(context, SettingsActivity::class.java)
-                                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                                    context.startActivity(intent)
-                                    showWidgetList = false
-                                }
-                            )
-                        }
-                    }
+                if (showHowToAdd) HowToAddDialog(onDismiss = { showHowToAdd = false })
+                if (showWhatsNew) WhatsNewDialog(onDismiss = { showWhatsNew = false })
+                restoreUri?.let { pending ->
+                    RestoreTargetDialog(
+                        widgets = widgets,
+                        onPick = { id ->
+                            restoreUri = null
+                            openWidget(id, Uri.parse(pending))
+                        },
+                        onDismiss = { restoreUri = null }
+                    )
                 }
             }
         }
@@ -194,174 +250,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         widgetListViewModel.load()
-    }
-}
-
-@Composable
-private fun WidgetListContent(
-    widgets: List<WidgetSummary>,
-    onWidgetTap: (Int) -> Unit
-) {
-    Column(modifier = Modifier.padding(bottom = 24.dp)) {
-        Text(
-            text = "Your Widgets",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-        )
-        if (widgets.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No widgets placed yet.\nLong-press your home screen to add one.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
-        } else {
-            LazyColumn {
-                items(widgets, key = { it.appWidgetId }) { widget ->
-                    WidgetListItem(widget = widget, onClick = { onWidgetTap(widget.appWidgetId) })
-                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WidgetListItem(widget: WidgetSummary, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = widget.name.ifBlank { "Widget ${widget.displayIndex}" },
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Text(
-                text = widget.style.displayName,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (widget.syncSourceId != null) {
-            AssistChip(
-                onClick = {},
-                label = { Text("Synced", style = MaterialTheme.typography.labelSmall) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.Link,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            )
-        }
-        Icon(
-            imageVector = Icons.Default.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun OnboardingScreen(
-    modifier: Modifier = Modifier,
-    belowSteps: @Composable () -> Unit = {}
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_launcher_foreground),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(80.dp)
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "BridgeCal",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = "A calendar widget for your home screen.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-        ) {
-            Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "How to get started",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OnboardingStep(number = "1", text = "Long-press your home screen")
-                OnboardingStep(number = "2", text = "Tap Widgets")
-                OnboardingStep(number = "3", text = "Find BridgeCal and drag it onto your screen")
-                OnboardingStep(number = "4", text = "Tap Configure to customize it")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        belowSteps()
-    }
-}
-
-@Composable
-private fun OnboardingStep(number: String, text: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            text = number,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .size(28.dp)
-                .padding(4.dp),
-            textAlign = TextAlign.Center
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
+        refreshCalendarAccess()
     }
 }

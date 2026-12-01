@@ -3,6 +3,7 @@ package com.fabiantorrestech.mycalendarwidget.ui
 import android.Manifest
 import android.appwidget.AppWidgetManager
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -54,11 +55,24 @@ class SettingsActivity : ComponentActivity() {
             viewModel.refreshPermissionState(this)
         }
 
+        // App settings' "Restore from a backup" opens this screen with the chosen file.
+        if (savedInstanceState == null) {
+            intent?.getStringExtra(EXTRA_IMPORT_URI)?.let { viewModel.importConfig(this, Uri.parse(it)) }
+        }
+
         setContent {
             MyCalendarWidgetTheme(dynamicColor = viewModel.config.value.dynamicColor) {
                 SettingsScreen(
                     viewModel = viewModel,
                     appWidgetId = widgetId,
+                    // Every change is already saved; closing keeps it and confirms the widget.
+                    onClose = {
+                        refreshWidgets()
+                        if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) {
+                            setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
+                        }
+                        finish()
+                    },
                     onSaveComplete = {
                         refreshWidgets()
                         viewModel.finishWithBackup { backupError ->
@@ -75,6 +89,11 @@ class SettingsActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    companion object {
+        /** A backup file (content URI string) to load into this widget on open. */
+        const val EXTRA_IMPORT_URI = "com.fabiantorrestech.mycalendarwidget.IMPORT_URI"
     }
 
     private fun refreshWidgets() {

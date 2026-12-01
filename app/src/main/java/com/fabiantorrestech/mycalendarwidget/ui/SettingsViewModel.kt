@@ -247,24 +247,15 @@ class SettingsViewModel(
         viewModelScope.launch { profileRepo.setActiveProfile(id) }
     }
 
-    fun moveProfileUp(id: String) {
-        val current = profiles.value
-        val index = current.indexOfFirst { it.id == id }
-        if (index <= 0) return
-        val reordered = current.toMutableList().also {
-            val tmp = it[index - 1]; it[index - 1] = it[index]; it[index] = tmp
-        }
-        viewModelScope.launch { profileRepo.reorderProfiles(reordered.map { it.id }) }
+    /** A copy of [id] with every setting, named "<name> copy", added at the end. */
+    fun duplicateProfile(id: String) {
+        val source = profiles.value.firstOrNull { it.id == id } ?: return
+        viewModelScope.launch { profileRepo.addProfile("${source.name} copy", source.config) }
     }
 
-    fun moveProfileDown(id: String) {
-        val current = profiles.value
-        val index = current.indexOfFirst { it.id == id }
-        if (index < 0 || index >= current.lastIndex) return
-        val reordered = current.toMutableList().also {
-            val tmp = it[index + 1]; it[index + 1] = it[index]; it[index] = tmp
-        }
-        viewModelScope.launch { profileRepo.reorderProfiles(reordered.map { it.id }) }
+    /** The Profiles screen's drag-to-reorder result: every profile id, in its new order. */
+    fun reorderProfiles(orderedIds: List<String>) {
+        viewModelScope.launch { profileRepo.reorderProfiles(orderedIds) }
     }
 
     fun setCycleUiStyle(style: CycleUiStyle) {

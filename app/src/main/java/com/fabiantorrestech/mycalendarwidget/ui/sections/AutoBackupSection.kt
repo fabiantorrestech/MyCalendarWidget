@@ -44,14 +44,14 @@ fun AutoBackupSection(
 
     if (folderLabel != null) {
         ToggleRow(
-            label = "Auto-backup on Done",
-            description = "Writes one JSON per placed widget (linked widgets included) into the chosen folder every time you tap Done.",
+            label = "Back up when you tap Save",
+            description = "Writes one JSON per placed widget (linked widgets included) into the chosen folder every time you tap Save.",
             checked = enabled,
             onCheckedChange = onEnabledChange
         )
     } else {
         Text(
-            text = "Choose a folder to turn on auto-backup. Each placed widget gets its own JSON there, linked widgets included, every time you tap Done.",
+            text = "Choose a folder to turn on auto-backup. Each placed widget gets its own JSON there, linked widgets included, every time you tap Save.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 4.dp)
