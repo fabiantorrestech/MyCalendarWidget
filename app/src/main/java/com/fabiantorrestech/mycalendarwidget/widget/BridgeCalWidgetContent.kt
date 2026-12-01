@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
@@ -205,6 +206,12 @@ fun BridgeCalWidgetContent(
             // as an overlay so the list can use the full widget height.
             val floatingMode = !config.showMonthInHeader && !config.headerNavEnabled
             val floatingContentTopInset = floatingContentTopInset(config, profiles, cycleUiStyle)
+            // GCal Style 2 floating mode: the first month title shares the buttons' line and
+            // scrolls away with the list (FloatingHeader), so it leaves the buttons room.
+            val firstTitleEndReserve: Dp? =
+                if (FloatingHeader.titleBesideButtons(config, profiles.size)) {
+                    FloatingHeader.titleEndReserveDp(config).dp
+                } else null
 
             if (floatingMode) {
                 Box(modifier = rootModifier) {
@@ -230,7 +237,7 @@ fun BridgeCalWidgetContent(
                                 .fillMaxSize()
                                 .padding(top = floatingContentTopInset)
                         ) {
-                            EventList(eventsByDay, firstDisplayedMonth, config, context)
+                            EventList(eventsByDay, firstDisplayedMonth, config, context, firstTitleEndReserve)
                         }
                     }
                     FloatingControlsOverlay(config, profiles, activeProfileId, cycleUiStyle)
@@ -264,7 +271,9 @@ private fun EventList(
     eventsByDay: Map<LocalDate, List<CalendarEvent>>,
     firstDisplayedMonth: YearMonth?,
     config: WidgetConfig,
-    context: Context
+    context: Context,
+    /** Non-null: the first month title sits beside the floating buttons, leaving this much room. */
+    firstTitleEndReserve: Dp? = null
 ) {
     LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
         when (config.widgetStyle) {
@@ -274,8 +283,9 @@ private fun EventList(
                     if (date.month != lastMonth) {
                         val ym = YearMonth.of(date.year, date.month)
                         if (ym != firstDisplayedMonth) {
+                            val endReserve = if (lastMonth == null) firstTitleEndReserve else null
                             item(itemId = date.toEpochDay() * 1000 + 999) {
-                                MonthSectionHeader(date, config)
+                                MonthTitleGcalLeft(date, config, endReserve)
                             }
                         }
                         lastMonth = date.month
@@ -531,16 +541,29 @@ private fun FloatingControlsOverlay(
 
             Spacer(modifier = GlanceModifier.defaultWeight())
 
-            if (config.showRefreshButton) {
-                RefreshButton(config)
-                Spacer(modifier = GlanceModifier.width(4.dp))
+            // GCal Style 2 lets the list scroll under the buttons, so they sit on a pill of the
+            // widget's own background: events passing beneath never crowd the buttons. At rest
+            // the pill is the same colour as the widget and cannot be seen.
+            val backing = if (config.widgetStyle == WidgetStyle.GCAL_LEFT) {
+                GlanceModifier
+                    .background(GlanceTheme.colors.widgetBackground)
+                    .cornerRadius(FloatingHeader.BACKING_CORNER_DP.dp)
+                    .padding(FloatingHeader.BACKING_PADDING_DP.dp)
+            } else {
+                GlanceModifier
             }
+            Row(modifier = backing, verticalAlignment = Alignment.CenterVertically) {
+                if (config.showRefreshButton) {
+                    RefreshButton(config)
+                    Spacer(modifier = GlanceModifier.width(4.dp))
+                }
 
-            OpenCalendarButton(config)
+                OpenCalendarButton(config)
 
-            if (config.showQuickAddFab) {
-                Spacer(modifier = GlanceModifier.width(4.dp))
-                QuickAddButton()
+                if (config.showQuickAddFab) {
+                    Spacer(modifier = GlanceModifier.width(4.dp))
+                    QuickAddButton()
+                }
             }
         }
     }
@@ -674,6 +697,52 @@ private fun MonthSectionHeader(date: LocalDate, config: WidgetConfig) {
             .fillMaxWidth()
             .padding(start = 4.dp, top = 20.dp, bottom = 4.dp)
     )
+}
+
+/**
+ * GCal Style 2's month title: "December" in the header's own style with the year beside it.
+ * It is a list item, so it scrolls with the events and never names the wrong month. With
+ * [endReserve] it is the first item and shares the floating buttons' line (FloatingHeader);
+ * otherwise it marks a month change further down the list.
+ */
+@Composable
+private fun MonthTitleGcalLeft(date: LocalDate, config: WidgetConfig, endReserve: Dp?) {
+    val locale = Locale.getDefault()
+    val modifier = if (endReserve != null) {
+        GlanceModifier
+            .fillMaxWidth()
+            .height(FloatingHeader.ROW_HEIGHT_DP.dp)
+            .padding(start = 4.dp, end = endReserve)
+    } else {
+        GlanceModifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, top = 16.dp, bottom = 4.dp)
+    }
+    Row(
+        modifier = modifier.clickable(actionStartActivity(WidgetClickActions.headerIntent(config))),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = date.format(DateTimeFormatter.ofPattern("LLLL", locale)),
+            style = TextStyle(
+                color = GlanceTheme.colors.primary,
+                fontSize = (18 * config.typographyScale.headerScale).sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = config.glanceFont(FontCategory.MONTH_HEADER)
+            ),
+            maxLines = 1
+        )
+        Spacer(modifier = GlanceModifier.width(6.dp))
+        Text(
+            text = date.year.toString(),
+            style = TextStyle(
+                color = GlanceTheme.colors.onSurfaceVariant,
+                fontSize = (14 * config.typographyScale.headerScale).sp,
+                fontFamily = config.glanceFont(FontCategory.MONTH_HEADER)
+            ),
+            maxLines = 1
+        )
+    }
 }
 
 @Composable

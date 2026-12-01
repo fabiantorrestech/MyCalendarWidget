@@ -152,7 +152,7 @@ fun AppearanceSection(
 
         ToggleRow(
             label = "Show month in header",
-            description = "Off = month only appears as list section headers (Google Calendar style)",
+            description = "Off = the month sits at the top of the list and scrolls with it, so it never shows the wrong month",
             checked = config.showMonthInHeader,
             onCheckedChange = { onConfigChange(config.copy(showMonthInHeader = it)) }
         )

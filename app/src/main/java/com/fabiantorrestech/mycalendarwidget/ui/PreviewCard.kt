@@ -50,6 +50,7 @@ import com.fabiantorrestech.mycalendarwidget.data.WidgetProfileEntry
 import com.fabiantorrestech.mycalendarwidget.data.WidgetStyle
 import com.fabiantorrestech.mycalendarwidget.data.density.DensityCalculator
 import com.fabiantorrestech.mycalendarwidget.data.density.DensitySnapshot
+import com.fabiantorrestech.mycalendarwidget.widget.FloatingHeader
 import com.fabiantorrestech.mycalendarwidget.widget.density.AxisSpec
 import com.fabiantorrestech.mycalendarwidget.data.density.ColorMath
 import com.fabiantorrestech.mycalendarwidget.widget.density.DensityCanvas
@@ -88,6 +89,12 @@ fun PreviewCard(
     val floatingMode = !config.showMonthInHeader && !config.headerNavEnabled
     val suppressFirstMonth = config.showMonthInHeader || config.headerNavEnabled
     val floatingContentTopInset = previewFloatingContentTopInset(config, profiles, cycleUiStyle)
+    // Mirrors the widget: in GCal Style 2's floating mode the first month title shares the
+    // buttons' line (FloatingHeader).
+    val firstTitleEndReserve: Dp? =
+        if (FloatingHeader.titleBesideButtons(config, profiles.size)) {
+            FloatingHeader.titleEndReserveDp(config).dp
+        } else null
     val visibleDays = eventsByDay.entries
         .filter { it.key >= LocalDate.now() }
         .take(3)
@@ -118,7 +125,7 @@ fun PreviewCard(
                 if (floatingMode) {
                     Box(modifier = Modifier.padding(rootPadding)) {
                         Column(modifier = Modifier.padding(top = floatingContentTopInset)) {
-                            PreviewEventList(config, visibleDays, suppressFirstMonth)
+                            PreviewEventList(config, visibleDays, suppressFirstMonth, firstTitleEndReserve)
                         }
                         PreviewFloatingControlsOverlay(
                             config = config,
@@ -143,7 +150,8 @@ fun PreviewCard(
 private fun PreviewEventList(
     config: WidgetConfig,
     visibleDays: List<Map.Entry<LocalDate, List<CalendarEvent>>>,
-    suppressFirstMonth: Boolean
+    suppressFirstMonth: Boolean,
+    firstTitleEndReserve: Dp? = null
 ) {
     if (visibleDays.isEmpty()) {
         Box(
@@ -160,7 +168,9 @@ private fun PreviewEventList(
     } else {
         when (config.widgetStyle) {
             WidgetStyle.GCAL_LEFT -> visibleDays.forEachIndexed { index, (date, events) ->
-                if (index == 0 && !suppressFirstMonth) PreviewMonthSectionHeader(date, config)
+                if (index == 0 && !suppressFirstMonth) {
+                    PreviewMonthTitleGcalLeft(date, config, firstTitleEndReserve)
+                }
                 PreviewDayGroupGcalLeft(date, events, config)
             }
 
@@ -212,56 +222,67 @@ private fun PreviewFloatingControlsOverlay(
             }
 
             Spacer(modifier = Modifier.weight(1f))
-            if (config.showRefreshButton) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "↺",
-                        fontSize = (14 * config.typographyScale.headerScale).sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontFamily = config.previewFont(FontCategory.MONTH_HEADER)
-                    )
+            // The widget's pill of background behind the GCal Style 2 buttons (FloatingHeader).
+            val backing = if (config.widgetStyle == WidgetStyle.GCAL_LEFT) {
+                Modifier
+                    .clip(RoundedCornerShape(FloatingHeader.BACKING_CORNER_DP.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(FloatingHeader.BACKING_PADDING_DP.dp)
+            } else {
+                Modifier
+            }
+            Row(modifier = backing, verticalAlignment = Alignment.CenterVertically) {
+                if (config.showRefreshButton) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "↺",
+                            fontSize = (14 * config.typographyScale.headerScale).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = config.previewFont(FontCategory.MONTH_HEADER)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
-                Spacer(modifier = Modifier.width(4.dp))
-            }
-            Box(
-                modifier = Modifier
-                    .width(56.dp)
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_calendar_open),
-                    contentDescription = "Open calendar",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            if (config.showQuickAddFab) {
-                Spacer(modifier = Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
                         .width(56.dp)
                         .height(36.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "+",
-                        fontSize = (18 * config.typographyScale.headerScale).sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontFamily = config.previewFont(FontCategory.MONTH_HEADER)
+                    Icon(
+                        painter = painterResource(R.drawable.ic_calendar_open),
+                        contentDescription = "Open calendar",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
+                }
+                if (config.showQuickAddFab) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(56.dp)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "+",
+                            fontSize = (18 * config.typographyScale.headerScale).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontFamily = config.previewFont(FontCategory.MONTH_HEADER)
+                        )
+                    }
                 }
             }
         }
@@ -1179,6 +1200,40 @@ private fun PreviewMonthSectionHeader(date: LocalDate, config: WidgetConfig) {
         fontFamily = config.previewFont(FontCategory.WEEKDAY_HEADER),
         modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 4.dp)
     )
+}
+
+/** The widget's GCal Style 2 month title (`MonthTitleGcalLeft`), inert. */
+@Composable
+private fun PreviewMonthTitleGcalLeft(date: LocalDate, config: WidgetConfig, endReserve: Dp?) {
+    val locale = Locale.getDefault()
+    val modifier = if (endReserve != null) {
+        Modifier
+            .fillMaxWidth()
+            .height(FloatingHeader.ROW_HEIGHT_DP.dp)
+            .padding(start = 4.dp, end = endReserve)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, top = 16.dp, bottom = 4.dp)
+    }
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = date.format(DateTimeFormatter.ofPattern("LLLL", locale)),
+            fontSize = (18 * config.typographyScale.headerScale).sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
+            fontFamily = config.previewFont(FontCategory.MONTH_HEADER),
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = date.year.toString(),
+            fontSize = (14 * config.typographyScale.headerScale).sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = config.previewFont(FontCategory.MONTH_HEADER),
+            maxLines = 1
+        )
+    }
 }
 
 @Composable
