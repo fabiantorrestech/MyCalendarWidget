@@ -16,9 +16,11 @@ class FloatingHeaderTest {
     )
 
     @Test
-    fun titleBesideButtons_inGcalStyle2FloatingModeWithOneProfile() {
+    fun titleBesideButtons_inEveryListStyleFloatingModeWithOneProfile() {
         assertTrue(FloatingHeader.titleBesideButtons(floatingGcal2, profileCount = 1))
         assertTrue(FloatingHeader.titleBesideButtons(floatingGcal2, profileCount = 0))
+        assertTrue(FloatingHeader.titleBesideButtons(floatingGcal2.copy(widgetStyle = WidgetStyle.AGENDA), 1))
+        assertTrue(FloatingHeader.titleBesideButtons(floatingGcal2.copy(widgetStyle = WidgetStyle.GCAL), 1))
     }
 
     @Test
@@ -33,18 +35,16 @@ class FloatingHeaderTest {
     }
 
     @Test
-    fun titleBesideButtons_falseForOtherStyles() {
-        WidgetStyle.entries.filter { it != WidgetStyle.GCAL_LEFT }.forEach { style ->
-            assertFalse(style.name, FloatingHeader.titleBesideButtons(floatingGcal2.copy(widgetStyle = style), 1))
-        }
+    fun titleBesideButtons_falseForDensity() {
+        assertFalse(FloatingHeader.titleBesideButtons(floatingGcal2.copy(widgetStyle = WidgetStyle.DENSITY), 1))
     }
 
     @Test
     fun titleEndReserve_coversEveryShownButton() {
-        // overlay 4 + pill padding 8 + refresh 28+4 + open 56 + add 4+56 + gap 8
-        assertEquals(168, FloatingHeader.titleEndReserveDp(floatingGcal2))
-        // open only: 4 + 8 + 56 + 8
-        assertEquals(76, FloatingHeader.titleEndReserveDp(
+        // overlay 4 + pill padding 8 + refresh 36+4 + open 36 + add 4+48 + gap 8
+        assertEquals(148, FloatingHeader.titleEndReserveDp(floatingGcal2))
+        // open only: 4 + 8 + 36 + 8
+        assertEquals(56, FloatingHeader.titleEndReserveDp(
             floatingGcal2.copy(showRefreshButton = false, showQuickAddFab = false)
         ))
     }

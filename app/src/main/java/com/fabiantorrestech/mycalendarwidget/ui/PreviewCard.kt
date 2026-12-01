@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -50,6 +52,7 @@ import com.fabiantorrestech.mycalendarwidget.data.WidgetProfileEntry
 import com.fabiantorrestech.mycalendarwidget.data.WidgetStyle
 import com.fabiantorrestech.mycalendarwidget.data.density.DensityCalculator
 import com.fabiantorrestech.mycalendarwidget.data.density.DensitySnapshot
+import com.fabiantorrestech.mycalendarwidget.widget.AgendaFormat
 import com.fabiantorrestech.mycalendarwidget.widget.FloatingHeader
 import com.fabiantorrestech.mycalendarwidget.widget.density.AxisSpec
 import com.fabiantorrestech.mycalendarwidget.data.density.ColorMath
@@ -125,7 +128,7 @@ fun PreviewCard(
                 if (floatingMode) {
                     Box(modifier = Modifier.padding(rootPadding)) {
                         Column(modifier = Modifier.padding(top = floatingContentTopInset)) {
-                            PreviewEventList(config, visibleDays, suppressFirstMonth, firstTitleEndReserve)
+                            PreviewEventList(config, visibleDays, suppressFirstMonth, use24Hour, firstTitleEndReserve)
                         }
                         PreviewFloatingControlsOverlay(
                             config = config,
@@ -139,7 +142,7 @@ fun PreviewCard(
                     Column(modifier = Modifier.padding(rootPadding)) {
                         PreviewHeader(config, profiles, activeProfileId, cycleUiStyle)
                         Spacer(modifier = Modifier.height(6.dp))
-                        PreviewEventList(config, visibleDays, suppressFirstMonth)
+                        PreviewEventList(config, visibleDays, suppressFirstMonth, use24Hour)
                     }
                 }
         }
@@ -151,8 +154,17 @@ private fun PreviewEventList(
     config: WidgetConfig,
     visibleDays: List<Map.Entry<LocalDate, List<CalendarEvent>>>,
     suppressFirstMonth: Boolean,
+    use24Hour: Boolean,
     firstTitleEndReserve: Dp? = null
 ) {
+    val lc = PreviewListContext(
+        nowMillis = System.currentTimeMillis(),
+        today = LocalDate.now(),
+        zone = ZoneId.systemDefault(),
+        use24Hour = use24Hour,
+        locale = Locale.getDefault(),
+        background = MaterialTheme.colorScheme.surface.toArgb()
+    )
     if (visibleDays.isEmpty()) {
         Box(
             modifier = Modifier.fillMaxWidth().height(80.dp),
@@ -169,15 +181,15 @@ private fun PreviewEventList(
         when (config.widgetStyle) {
             WidgetStyle.GCAL_LEFT -> visibleDays.forEachIndexed { index, (date, events) ->
                 if (index == 0 && !suppressFirstMonth) {
-                    PreviewMonthTitleGcalLeft(date, config, firstTitleEndReserve)
+                    PreviewMonthTitle(date, config, firstTitleEndReserve)
                 }
-                PreviewDayGroupGcalLeft(date, events, config)
+                PreviewDayGroupGcalLeft(date, events, config, lc)
             }
 
             WidgetStyle.AGENDA, WidgetStyle.GCAL -> visibleDays.forEachIndexed { index, (date, events) ->
-                if (index == 0 && !suppressFirstMonth) PreviewMonthSectionHeader(date, config)
-                PreviewDayHeader(date, config)
-                events.take(2).forEach { event -> PreviewEventChip(event, config) }
+                if (index == 0 && !suppressFirstMonth) PreviewMonthTitle(date, config, firstTitleEndReserve)
+                PreviewDayHeader(date, config, lc)
+                PreviewEventsWithNow(date, events.take(3), lc) { event -> PreviewEventChip(event, config, lc) }
             }
 
             WidgetStyle.DENSITY -> error("DENSITY must not reach PreviewEventList")
@@ -222,67 +234,22 @@ private fun PreviewFloatingControlsOverlay(
             }
 
             Spacer(modifier = Modifier.weight(1f))
-            // The widget's pill of background behind the GCal Style 2 buttons (FloatingHeader).
-            val backing = if (config.widgetStyle == WidgetStyle.GCAL_LEFT) {
-                Modifier
+            // The widget's pill of background behind the floating buttons (FloatingHeader).
+            Row(
+                modifier = Modifier
                     .clip(RoundedCornerShape(FloatingHeader.BACKING_CORNER_DP.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(FloatingHeader.BACKING_PADDING_DP.dp)
-            } else {
-                Modifier
-            }
-            Row(modifier = backing, verticalAlignment = Alignment.CenterVertically) {
+                    .padding(FloatingHeader.BACKING_PADDING_DP.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (config.showRefreshButton) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "↺",
-                            fontSize = (14 * config.typographyScale.headerScale).sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontFamily = config.previewFont(FontCategory.MONTH_HEADER)
-                        )
-                    }
+                    PreviewListRefreshButton()
                     Spacer(modifier = Modifier.width(4.dp))
                 }
-                Box(
-                    modifier = Modifier
-                        .width(56.dp)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_calendar_open),
-                        contentDescription = "Open calendar",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                PreviewListOpenButton()
                 if (config.showQuickAddFab) {
                     Spacer(modifier = Modifier.width(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(56.dp)
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "+",
-                            fontSize = (18 * config.typographyScale.headerScale).sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontFamily = config.previewFont(FontCategory.MONTH_HEADER)
-                        )
-                    }
+                    PreviewListAddButton()
                 }
             }
         }
@@ -397,60 +364,17 @@ private fun PreviewHeader(
 
             if (config.showRefreshButton) {
                 Spacer(modifier = Modifier.width(4.dp))
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "↺",
-                        fontSize = (14 * config.typographyScale.headerScale).sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontFamily = config.previewFont(FontCategory.MONTH_HEADER)
-                    )
-                }
+                PreviewListRefreshButton()
             }
 
             if (!config.showMonthInHeader) {
                 Spacer(modifier = Modifier.width(4.dp))
-                Box(
-                    modifier = Modifier
-                        .width(56.dp)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_calendar_open),
-                        contentDescription = "Open calendar",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                PreviewListOpenButton()
             }
 
             if (config.showQuickAddFab) {
                 Spacer(modifier = Modifier.width(4.dp))
-                Box(
-                    modifier = Modifier
-                        .width(56.dp)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "+",
-                        fontSize = (18 * config.typographyScale.headerScale).sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontFamily = config.previewFont(FontCategory.MONTH_HEADER)
-                    )
-                }
+                PreviewListAddButton()
             }
         }
 
@@ -966,6 +890,64 @@ private fun PreviewDensityChrome(
     }
 }
 
+/** The list styles' 36dp refresh circle, inert. */
+@Composable
+private fun PreviewListRefreshButton() {
+    Box(
+        modifier = Modifier
+            .size(FloatingHeader.REFRESH_WIDTH_DP.dp)
+            .clip(RoundedCornerShape((FloatingHeader.BUTTON_HEIGHT_DP / 2).dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_notification_refresh),
+            contentDescription = "Refresh",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+/** The list styles' 36dp open-calendar circle, inert. */
+@Composable
+private fun PreviewListOpenButton() {
+    Box(
+        modifier = Modifier
+            .size(FloatingHeader.OPEN_WIDTH_DP.dp)
+            .clip(RoundedCornerShape((FloatingHeader.BUTTON_HEIGHT_DP / 2).dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_calendar_open),
+            contentDescription = "Open calendar",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+/** The list styles' 48×36 add pill, inert. */
+@Composable
+private fun PreviewListAddButton() {
+    Box(
+        modifier = Modifier
+            .width(FloatingHeader.ADD_WIDTH_DP.dp)
+            .height(FloatingHeader.BUTTON_HEIGHT_DP.dp)
+            .clip(RoundedCornerShape((FloatingHeader.BUTTON_HEIGHT_DP / 2).dp))
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_widget_add),
+            contentDescription = "Add event",
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
 /** The widget's [com.fabiantorrestech.mycalendarwidget.widget.RefreshButton], inert. */
 @Composable
 private fun PreviewRefreshButton(config: WidgetConfig) {
@@ -1190,21 +1172,25 @@ private fun resolveActiveProfileId(
     ?: profiles.firstOrNull()?.id
     .orEmpty()
 
-@Composable
-private fun PreviewMonthSectionHeader(date: LocalDate, config: WidgetConfig) {
-    Text(
-        text = date.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())).uppercase(),
-        fontSize = (13 * config.typographyScale.subheaderScale).sp,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        fontFamily = config.previewFont(FontCategory.WEEKDAY_HEADER),
-        modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 4.dp)
-    )
+/** The widget's `ListContext`, for the inert preview. */
+private data class PreviewListContext(
+    val nowMillis: Long,
+    val today: LocalDate,
+    val zone: ZoneId,
+    val use24Hour: Boolean,
+    val locale: Locale,
+    val background: Int
+)
+
+private fun previewMeta(event: CalendarEvent, config: WidgetConfig, lc: PreviewListContext): String {
+    val time = if (event.allDay) null
+        else AgendaFormat.timeRange(event.dtStart, event.dtEnd, false, lc.zone, lc.use24Hour, lc.locale)
+    return AgendaFormat.metaLine(time, if (config.showLocation) event.location else null)
 }
 
-/** The widget's GCal Style 2 month title (`MonthTitleGcalLeft`), inert. */
+/** The widget's month title (`MonthTitle`), inert. */
 @Composable
-private fun PreviewMonthTitleGcalLeft(date: LocalDate, config: WidgetConfig, endReserve: Dp?) {
+private fun PreviewMonthTitle(date: LocalDate, config: WidgetConfig, endReserve: Dp?) {
     val locale = Locale.getDefault()
     val modifier = if (endReserve != null) {
         Modifier
@@ -1236,61 +1222,122 @@ private fun PreviewMonthTitleGcalLeft(date: LocalDate, config: WidgetConfig, end
     }
 }
 
+/** The widget's "TODAY  Tue, Dec 1" day header, inert. */
 @Composable
-private fun PreviewDayHeader(date: LocalDate, config: WidgetConfig) {
-    val today = LocalDate.now()
-    val label = when (date) {
-        today -> "TODAY"
-        today.plusDays(1) -> "TOMORROW"
-        else -> date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase() +
-            ", " + date.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())).uppercase()
+private fun PreviewDayHeader(date: LocalDate, config: WidgetConfig, lc: PreviewListContext) {
+    val (lead, detail) = AgendaFormat.dayHeader(date, lc.today, lc.locale)
+    Row(
+        modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = lead,
+            fontSize = (12 * config.typographyScale.subheaderScale).sp,
+            fontWeight = FontWeight.Bold,
+            color = if (date == lc.today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            fontFamily = config.previewFont(FontCategory.WEEKDAY_HEADER)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = detail,
+            fontSize = (12 * config.typographyScale.subheaderScale).sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontFamily = config.previewFont(FontCategory.WEEKDAY_HEADER)
+        )
     }
-    Text(
-        text = label,
-        fontSize = (11 * config.typographyScale.subheaderScale).sp,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.secondary,
-        fontFamily = config.previewFont(FontCategory.WEEKDAY_HEADER),
-        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp)
-    )
 }
 
 @Composable
-private fun PreviewDayGroupGcalLeft(date: LocalDate, events: List<CalendarEvent>, config: WidgetConfig) {
-    val today = LocalDate.now()
-    val isToday = date == today
-    val dayAbbr = date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()).take(3)
+private fun PreviewNowLine() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.error))
+        Box(modifier = Modifier.weight(1f).height(2.dp).background(MaterialTheme.colorScheme.error))
+    }
+}
+
+@Composable
+private fun PreviewChipIcons(event: CalendarEvent, tint: Color) {
+    if (event.meetingUrl != null && event.location == null) {
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+            painter = painterResource(R.drawable.ic_widget_video),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+    if (event.location != null) {
+        Spacer(modifier = Modifier.width(6.dp))
+        Icon(
+            painter = painterResource(R.drawable.ic_map_pin),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+/** Today's events with the now line dropped in where the widget draws it. */
+@Composable
+private fun PreviewEventsWithNow(
+    date: LocalDate,
+    events: List<CalendarEvent>,
+    lc: PreviewListContext,
+    chip: @Composable (CalendarEvent) -> Unit
+) {
+    val nowIndex = if (date == lc.today) AgendaFormat.nowLineIndex(events, lc.nowMillis) else null
+    events.forEachIndexed { index, event ->
+        if (index == nowIndex) PreviewNowLine()
+        chip(event)
+    }
+    if (nowIndex != null && nowIndex == events.size) PreviewNowLine()
+}
+
+@Composable
+private fun PreviewDayGroupGcalLeft(
+    date: LocalDate,
+    events: List<CalendarEvent>,
+    config: WidgetConfig,
+    lc: PreviewListContext
+) {
+    val isToday = date == lc.today
+    val dayAbbr = date.dayOfWeek.getDisplayName(TextStyle.SHORT, lc.locale).take(3).uppercase(lc.locale)
     val dateNum = date.dayOfMonth.toString()
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.Top
     ) {
         Column(
             modifier = Modifier
-                .width(52.dp)
+                .width(48.dp)
                 .padding(end = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = dayAbbr,
                 fontSize = (11 * config.typographyScale.subheaderScale).sp,
-                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.Medium,
+                color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontFamily = config.previewFont(FontCategory.WEEKDAY_HEADER)
             )
             if (isToday) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(17.dp))
                         .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = dateNum,
-                        fontSize = (14 * config.typographyScale.dateHeaderScale).sp,
+                        fontSize = (16 * config.typographyScale.dateHeaderScale).sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimary,
                         fontFamily = config.previewFont(FontCategory.DATE_HEADER)
@@ -1299,8 +1346,8 @@ private fun PreviewDayGroupGcalLeft(date: LocalDate, events: List<CalendarEvent>
             } else {
                 Text(
                     text = dateNum,
-                    fontSize = (18 * config.typographyScale.dateHeaderScale).sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = (20 * config.typographyScale.dateHeaderScale).sp,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontFamily = config.previewFont(FontCategory.DATE_HEADER)
                 )
@@ -1308,140 +1355,84 @@ private fun PreviewDayGroupGcalLeft(date: LocalDate, events: List<CalendarEvent>
         }
 
         Column(modifier = Modifier.weight(1f)) {
-            events.take(2).forEach { event ->
-                PreviewEventChipGcalLeftItem(event, config)
+            PreviewEventsWithNow(date, events.take(3), lc) { event ->
+                PreviewFilledChip(event, config, lc, Modifier.fillMaxWidth().padding(bottom = 6.dp))
             }
         }
     }
 }
 
 @Composable
-private fun PreviewEventChipGcalLeftItem(event: CalendarEvent, config: WidgetConfig) {
-    val timeLabel = previewTimeRangeLabel(event)
-    val dark = ColorMath.isDark(event.displayColor)
-    val textPrimary = if (dark) Color.White else Color.Black
-    val textSecondary = if (dark) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.65f)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 6.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(event.displayColor))
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = event.title, fontSize = (14 * config.typographyScale.eventNameScale).sp, fontWeight = FontWeight.Bold, color = textPrimary, fontFamily = config.previewFont(FontCategory.EVENT_NAME), maxLines = config.maxTitleLines)
-            if (!event.allDay) {
-                Text(text = timeLabel, fontSize = (11 * config.typographyScale.eventTimeScale).sp, color = textSecondary, fontFamily = config.previewFont(FontCategory.EVENT_TIME))
-            }
-            if (config.showLocation && event.location != null && event.mapsQuery != null) {
-                Text(text = event.location, fontSize = (11 * config.typographyScale.detailScale).sp, color = textSecondary, fontFamily = config.previewFont(FontCategory.DETAIL), maxLines = config.maxDetailLines.coerceAtLeast(1))
-            }
-        }
-        if (event.location != null) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                painter = painterResource(R.drawable.ic_map_pin),
-                contentDescription = null,
-                tint = textSecondary,
-                modifier = Modifier.size(14.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun PreviewEventChip(event: CalendarEvent, config: WidgetConfig) {
+private fun PreviewEventChip(event: CalendarEvent, config: WidgetConfig, lc: PreviewListContext) {
     when (config.widgetStyle) {
-        WidgetStyle.GCAL -> PreviewEventChipGcal(event, config)
-        WidgetStyle.AGENDA, WidgetStyle.GCAL_LEFT -> PreviewEventChipAgenda(event, config)
+        WidgetStyle.GCAL -> PreviewFilledChip(event, config, lc, Modifier.fillMaxWidth().padding(vertical = 3.dp))
+        WidgetStyle.AGENDA, WidgetStyle.GCAL_LEFT -> PreviewEventChipAgenda(event, config, lc)
         WidgetStyle.DENSITY -> error("DENSITY must not reach PreviewEventChip")
     }
 }
 
 @Composable
-private fun PreviewEventChipAgenda(event: CalendarEvent, config: WidgetConfig) {
-    val timeLabel = previewTimeLabel(event)
+private fun PreviewEventChipAgenda(event: CalendarEvent, config: WidgetConfig, lc: PreviewListContext) {
+    val past = AgendaFormat.isPast(event, lc.nowMillis)
+    val bar = if (past) AgendaFormat.mix(event.displayColor, lc.background, AgendaFormat.PAST_COLOR_WEIGHT) else event.displayColor
+    val meta = previewMeta(event, config, lc)
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.Top
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .width(3.dp).height(32.dp)
+                .width(4.dp)
+                .fillMaxHeight()
                 .clip(RoundedCornerShape(2.dp))
-                .background(Color(event.displayColor))
+                .background(Color(bar))
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = timeLabel, fontSize = (11 * config.typographyScale.eventTimeScale).sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = config.previewFont(FontCategory.EVENT_TIME))
-            Text(text = event.title, fontSize = (14 * config.typographyScale.eventNameScale).sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, fontFamily = config.previewFont(FontCategory.EVENT_NAME), maxLines = config.maxTitleLines)
-            if (config.showLocation && event.location != null && event.mapsQuery != null) {
-                Text(text = event.location, fontSize = (11 * config.typographyScale.detailScale).sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = config.previewFont(FontCategory.DETAIL), maxLines = config.maxDetailLines.coerceAtLeast(1))
+            Text(
+                text = event.title,
+                fontSize = (14 * config.typographyScale.eventNameScale).sp,
+                fontWeight = FontWeight.Medium,
+                color = if (past) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                fontFamily = config.previewFont(FontCategory.EVENT_NAME),
+                maxLines = config.maxTitleLines
+            )
+            if (meta.isNotEmpty()) {
+                Text(
+                    text = meta,
+                    fontSize = (12 * config.typographyScale.eventTimeScale).sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = config.previewFont(FontCategory.EVENT_TIME),
+                    maxLines = 1
+                )
             }
         }
-        if (event.location != null) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                painter = painterResource(R.drawable.ic_map_pin),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp)
-            )
-        }
+        PreviewChipIcons(event, MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun PreviewEventChipGcal(event: CalendarEvent, config: WidgetConfig) {
-    val timeLabel = previewTimeLabel(event)
-    val dark = ColorMath.isDark(event.displayColor)
-    val textPrimary = if (dark) Color.White else Color.Black
-    val textSecondary = if (dark) Color.White.copy(alpha = 0.75f) else Color.Black.copy(alpha = 0.65f)
+private fun PreviewFilledChip(event: CalendarEvent, config: WidgetConfig, lc: PreviewListContext, outer: Modifier) {
+    val past = AgendaFormat.isPast(event, lc.nowMillis)
+    val chipColor = if (past) AgendaFormat.mix(event.displayColor, lc.background, AgendaFormat.PAST_COLOR_WEIGHT) else event.displayColor
+    val ink = Color(AgendaFormat.ink(chipColor))
+    val meta = previewMeta(event, config, lc)
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(event.displayColor))
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.Top
+        modifier = outer
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(chipColor))
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = timeLabel, fontSize = (10 * config.typographyScale.eventTimeScale).sp, color = textSecondary, fontFamily = config.previewFont(FontCategory.EVENT_TIME))
-            Text(text = event.title, fontSize = (14 * config.typographyScale.eventNameScale).sp, fontWeight = FontWeight.Bold, color = textPrimary, fontFamily = config.previewFont(FontCategory.EVENT_NAME), maxLines = config.maxTitleLines)
-            if (config.showLocation && event.location != null && event.mapsQuery != null) {
-                Text(text = event.location, fontSize = (11 * config.typographyScale.detailScale).sp, color = textSecondary, fontFamily = config.previewFont(FontCategory.DETAIL), maxLines = config.maxDetailLines.coerceAtLeast(1))
+            Text(text = event.title, fontSize = (14 * config.typographyScale.eventNameScale).sp, fontWeight = FontWeight.Bold, color = ink, fontFamily = config.previewFont(FontCategory.EVENT_NAME), maxLines = config.maxTitleLines)
+            if (meta.isNotEmpty()) {
+                Text(text = meta, fontSize = (12 * config.typographyScale.eventTimeScale).sp, color = ink, fontFamily = config.previewFont(FontCategory.EVENT_TIME), maxLines = 1)
             }
         }
-        if (event.location != null) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(
-                painter = painterResource(R.drawable.ic_map_pin),
-                contentDescription = null,
-                tint = textSecondary,
-                modifier = Modifier.size(14.dp)
-            )
-        }
+        PreviewChipIcons(event, ink)
     }
-}
-
-private fun previewTimeLabel(event: CalendarEvent): String =
-    if (event.allDay) "All day"
-    else java.time.Instant.ofEpochMilli(event.dtStart)
-        .atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
-
-private fun previewTimeRangeLabel(event: CalendarEvent): String {
-    if (event.allDay) return "All day"
-    val zone = ZoneId.systemDefault()
-    val fmt = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
-    val start = java.time.Instant.ofEpochMilli(event.dtStart).atZone(zone).format(fmt)
-    val end = java.time.Instant.ofEpochMilli(event.dtEnd).atZone(zone).format(fmt)
-    return "$start–$end"
 }
 
 private fun WidgetFont.toComposeFontFamily(): FontFamily = when (this) {

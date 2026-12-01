@@ -4,7 +4,7 @@ import com.fabiantorrestech.mycalendarwidget.data.WidgetConfig
 import com.fabiantorrestech.mycalendarwidget.data.WidgetStyle
 
 /**
- * GCal Style 2's scroll-safe header ("Option 1").
+ * The list styles' scroll-safe header ("Option 1"): Standard, GCal Style 1 and GCal Style 2.
  *
  * A widget never learns how far the launcher has scrolled its list, so a fixed month label
  * above the list goes stale as soon as the list scrolls into the next month. Instead, with
@@ -23,10 +23,11 @@ internal object FloatingHeader {
     const val BACKING_CORNER_DP = 22
     const val BACKING_PADDING_DP = 4
 
-    // The buttons themselves (RefreshButton, OpenCalendarButton, QuickAddButton).
-    private const val REFRESH_WIDTH_DP = 28
-    private const val OPEN_WIDTH_DP = 56
-    private const val ADD_WIDTH_DP = 56
+    // The list styles' buttons: two 36dp circles (refresh, open calendar) and a 48×36 add pill.
+    const val BUTTON_HEIGHT_DP = 36
+    const val REFRESH_WIDTH_DP = 36
+    const val OPEN_WIDTH_DP = 36
+    const val ADD_WIDTH_DP = 48
     private const val BUTTON_GAP_DP = 4
 
     // FloatingControlsOverlay's own horizontal padding, and air between the title and the pill.
@@ -34,13 +35,13 @@ internal object FloatingHeader {
     private const val TITLE_GAP_DP = 8
 
     /**
-     * True when the first month title sits on the same line as the floating buttons. Only
-     * GCal Style 2, only in floating mode, and only without a profile switcher: the switcher
+     * True when the first month title sits on the same line as the floating buttons. Any
+     * list style, only in floating mode, and only without a profile switcher: the switcher
      * takes the left of that line (or a tab strip above it), so with 2+ profiles the list
      * keeps its fixed top inset and the title simply starts below it.
      */
     fun titleBesideButtons(config: WidgetConfig, profileCount: Int): Boolean =
-        config.widgetStyle == WidgetStyle.GCAL_LEFT &&
+        config.widgetStyle != WidgetStyle.DENSITY &&
             !config.showMonthInHeader &&
             !config.headerNavEnabled &&
             profileCount < 2

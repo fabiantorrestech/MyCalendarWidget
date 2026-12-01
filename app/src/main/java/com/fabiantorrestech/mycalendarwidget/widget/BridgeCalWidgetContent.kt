@@ -38,6 +38,7 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -55,6 +56,7 @@ import com.fabiantorrestech.mycalendarwidget.data.WidgetConfig
 import com.fabiantorrestech.mycalendarwidget.data.WidgetFont
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.temporal.WeekFields
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JvmTextStyle
 import java.util.Locale
@@ -191,8 +193,16 @@ fun BridgeCalWidgetContent(
             val rootModifier = GlanceModifier
                 .fillMaxSize()
                 .background(GlanceTheme.colors.widgetBackground)
-                .cornerRadius(16.dp)
+                .cornerRadius(24.dp)
                 .padding(rootPadding)
+            val listContext = ListContext(
+                nowMillis = System.currentTimeMillis(),
+                today = LocalDate.now(),
+                zone = java.time.ZoneId.systemDefault(),
+                use24Hour = use24Hour,
+                locale = Locale.getDefault(),
+                widgetBackground = GlanceTheme.colors.widgetBackground.getColor(context).toArgb()
+            )
 
             // Suppress the first month's inline header only when the month is already
             // visible in the widget header (via static title or nav). When both are off,
@@ -206,7 +216,7 @@ fun BridgeCalWidgetContent(
             // as an overlay so the list can use the full widget height.
             val floatingMode = !config.showMonthInHeader && !config.headerNavEnabled
             val floatingContentTopInset = floatingContentTopInset(config, profiles, cycleUiStyle)
-            // GCal Style 2 floating mode: the first month title shares the buttons' line and
+            // Floating mode: the first month title shares the buttons' line and
             // scrolls away with the list (FloatingHeader), so it leaves the buttons room.
             val firstTitleEndReserve: Dp? =
                 if (FloatingHeader.titleBesideButtons(config, profiles.size)) {
@@ -237,7 +247,7 @@ fun BridgeCalWidgetContent(
                                 .fillMaxSize()
                                 .padding(top = floatingContentTopInset)
                         ) {
-                            EventList(eventsByDay, firstDisplayedMonth, config, context, firstTitleEndReserve)
+                            EventList(eventsByDay, firstDisplayedMonth, config, listContext, firstTitleEndReserve)
                         }
                     }
                     FloatingControlsOverlay(config, profiles, activeProfileId, cycleUiStyle)
@@ -258,7 +268,7 @@ fun BridgeCalWidgetContent(
                             )
                         }
                     } else {
-                        EventList(eventsByDay, firstDisplayedMonth, config, context)
+                        EventList(eventsByDay, firstDisplayedMonth, config, listContext)
                     }
                 }
             }
@@ -271,27 +281,45 @@ private fun EventList(
     eventsByDay: Map<LocalDate, List<CalendarEvent>>,
     firstDisplayedMonth: YearMonth?,
     config: WidgetConfig,
-    context: Context,
+    lc: ListContext,
     /** Non-null: the first month title sits beside the floating buttons, leaving this much room. */
     firstTitleEndReserve: Dp? = null
 ) {
     LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
         when (config.widgetStyle) {
             WidgetStyle.GCAL_LEFT -> {
+                val firstDayOfWeek = WeekFields.of(lc.locale).firstDayOfWeek
                 var lastMonth: java.time.Month? = null
+                var lastDate: LocalDate? = null
+                var lastWeekStart: LocalDate? = null
                 eventsByDay.forEach { (date, events) ->
                     if (date.month != lastMonth) {
                         val ym = YearMonth.of(date.year, date.month)
                         if (ym != firstDisplayedMonth) {
                             val endReserve = if (lastMonth == null) firstTitleEndReserve else null
                             item(itemId = date.toEpochDay() * 1000 + 999) {
-                                MonthTitleGcalLeft(date, config, endReserve)
+                                MonthTitle(date, config, endReserve)
                             }
                         }
                         lastMonth = date.month
                     }
+                    // A week divider wherever a new week starts, after the first one shown.
+                    val weekStart = AgendaFormat.weekStart(date, firstDayOfWeek)
+                    val previousWeek = lastWeekStart
+                    if (previousWeek != null && weekStart != previousWeek) {
+                        item(itemId = weekStart.toEpochDay() * 1000 + 997) {
+                            WeekLabel(weekStart, config, lc)
+                        }
+                    }
+                    lastWeekStart = weekStart
+                    // The month tag marks the first day shown in each new month.
+                    val previousDate = lastDate
+                    val monthTag = if (previousDate != null && previousDate.month != date.month) {
+                        AgendaFormat.monthTag(date, lc.locale)
+                    } else null
+                    lastDate = date
                     item(itemId = date.toEpochDay()) {
-                        DayGroupGcalLeft(date, events, config, context)
+                        DayGroupGcalLeft(date, events, config, lc, monthTag)
                     }
                 }
             }
@@ -302,20 +330,36 @@ private fun EventList(
                     if (date.month != lastMonth) {
                         val ym = YearMonth.of(date.year, date.month)
                         if (ym != firstDisplayedMonth) {
+                            val endReserve = if (lastMonth == null) firstTitleEndReserve else null
                             item(itemId = date.toEpochDay() * 1000 + 999) {
-                                MonthSectionHeader(date, config)
+                                MonthTitle(date, config, endReserve)
                             }
                         }
                         lastMonth = date.month
                     }
                     item(itemId = date.toEpochDay()) {
-                        DayHeader(date, config)
+                        DayHeader(date, config, lc)
                     }
+                    // Today's now line sits between its finished and upcoming events.
+                    val nowIndex = if (date == lc.today) AgendaFormat.nowLineIndex(events, lc.nowMillis) else null
+                    val before = if (nowIndex != null) events.take(nowIndex) else events
+                    val after = if (nowIndex != null) events.drop(nowIndex) else emptyList()
                     items(
-                        items = events.map { DayEventRenderItem(date, it) },
+                        items = before.map { DayEventRenderItem(date, it) },
                         itemId = { it.itemId }
                     ) { renderItem ->
-                        EventChip(renderItem.event, config, context)
+                        EventChip(renderItem.event, config, lc)
+                    }
+                    if (nowIndex != null) {
+                        item(itemId = date.toEpochDay() * 1000 + 998) {
+                            NowLine(startPadding = 4.dp)
+                        }
+                        items(
+                            items = after.map { DayEventRenderItem(date, it) },
+                            itemId = { it.itemId }
+                        ) { renderItem ->
+                            EventChip(renderItem.event, config, lc)
+                        }
                     }
                 }
             }
@@ -481,18 +525,18 @@ private fun WidgetHeader(
 
         if (config.showRefreshButton) {
             Spacer(modifier = GlanceModifier.width(4.dp))
-            RefreshButton(config)
+            ListRefreshButton()
         }
 
         // Show open-calendar button when the month label is hidden (no tappable month text)
         if (!config.showMonthInHeader) {
             Spacer(modifier = GlanceModifier.width(4.dp))
-            OpenCalendarButton(config)
+            ListOpenCalendarButton(config)
         }
 
         if (config.showQuickAddFab) {
             Spacer(modifier = GlanceModifier.width(4.dp))
-            QuickAddButton()
+            ListQuickAddButton()
         }
     }
 
@@ -541,28 +585,26 @@ private fun FloatingControlsOverlay(
 
             Spacer(modifier = GlanceModifier.defaultWeight())
 
-            // GCal Style 2 lets the list scroll under the buttons, so they sit on a pill of the
-            // widget's own background: events passing beneath never crowd the buttons. At rest
-            // the pill is the same colour as the widget and cannot be seen.
-            val backing = if (config.widgetStyle == WidgetStyle.GCAL_LEFT) {
-                GlanceModifier
+            // The list scrolls under the buttons, so they sit on a pill of the widget's own
+            // background: events passing beneath never crowd them. At rest the pill is the same
+            // colour as the widget and cannot be seen.
+            Row(
+                modifier = GlanceModifier
                     .background(GlanceTheme.colors.widgetBackground)
                     .cornerRadius(FloatingHeader.BACKING_CORNER_DP.dp)
-                    .padding(FloatingHeader.BACKING_PADDING_DP.dp)
-            } else {
-                GlanceModifier
-            }
-            Row(modifier = backing, verticalAlignment = Alignment.CenterVertically) {
+                    .padding(FloatingHeader.BACKING_PADDING_DP.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (config.showRefreshButton) {
-                    RefreshButton(config)
+                    ListRefreshButton()
                     Spacer(modifier = GlanceModifier.width(4.dp))
                 }
 
-                OpenCalendarButton(config)
+                ListOpenCalendarButton(config)
 
                 if (config.showQuickAddFab) {
                     Spacer(modifier = GlanceModifier.width(4.dp))
-                    QuickAddButton()
+                    ListQuickAddButton()
                 }
             }
         }
@@ -663,6 +705,68 @@ internal fun QuickAddButton(iconTint: ColorProvider? = null) {
     }
 }
 
+/**
+ * The list styles' buttons (Standard, GCal Style 1 and 2): two 36dp circles and a 48×36 add
+ * pill, all one height, with a real refresh glyph. Density keeps its own sizes above, which
+ * its layout breakpoints are measured against.
+ */
+@Composable
+private fun ListRefreshButton() {
+    Box(
+        modifier = GlanceModifier
+            .size(FloatingHeader.REFRESH_WIDTH_DP.dp)
+            .background(GlanceTheme.colors.surfaceVariant)
+            .cornerRadius((FloatingHeader.BUTTON_HEIGHT_DP / 2).dp)
+            .clickable(actionRunCallback<RefreshWidgetAction>()),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            provider = ImageProvider(R.drawable.ic_notification_refresh),
+            contentDescription = "Refresh",
+            modifier = GlanceModifier.size(18.dp),
+            colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant)
+        )
+    }
+}
+
+@Composable
+private fun ListOpenCalendarButton(config: WidgetConfig) {
+    Box(
+        modifier = GlanceModifier
+            .size(FloatingHeader.OPEN_WIDTH_DP.dp)
+            .background(GlanceTheme.colors.surfaceVariant)
+            .cornerRadius((FloatingHeader.BUTTON_HEIGHT_DP / 2).dp)
+            .clickable(actionStartActivity(WidgetClickActions.headerIntent(config))),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            provider = ImageProvider(R.drawable.ic_calendar_open),
+            contentDescription = "Open calendar",
+            modifier = GlanceModifier.size(18.dp),
+            colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant)
+        )
+    }
+}
+
+@Composable
+private fun ListQuickAddButton() {
+    Box(
+        modifier = GlanceModifier
+            .width(FloatingHeader.ADD_WIDTH_DP.dp)
+            .height(FloatingHeader.BUTTON_HEIGHT_DP.dp)
+            .background(GlanceTheme.colors.primaryContainer)
+            .cornerRadius((FloatingHeader.BUTTON_HEIGHT_DP / 2).dp)
+            .clickable(actionStartActivity(WidgetClickActions.quickAddIntent())),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            provider = ImageProvider(R.drawable.ic_widget_add),
+            contentDescription = "Add event",
+            modifier = GlanceModifier.size(20.dp)
+        )
+    }
+}
+
 @Composable
 internal fun OpenCalendarButton(config: WidgetConfig) {
     Box(
@@ -683,30 +787,37 @@ internal fun OpenCalendarButton(config: WidgetConfig) {
     }
 }
 
-@Composable
-private fun MonthSectionHeader(date: LocalDate, config: WidgetConfig) {
-    Text(
-        text = date.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())).uppercase(),
-        style = TextStyle(
-            color = GlanceTheme.colors.primary,
-            fontSize = (13 * config.typographyScale.subheaderScale).sp,
-            fontWeight = FontWeight.Bold,
-            fontFamily = config.glanceFont(FontCategory.WEEKDAY_HEADER)
-        ),
-        modifier = GlanceModifier
-            .fillMaxWidth()
-            .padding(start = 4.dp, top = 20.dp, bottom = 4.dp)
-    )
+/**
+ * What the list styles need to know about "now" and the widget's look, computed once per
+ * draw: the clock for past-event fading and the now line, the 24-hour setting for time
+ * ranges, and the widget background so faded chips can be pre-mixed (RemoteViews has no
+ * per-view alpha).
+ */
+internal data class ListContext(
+    val nowMillis: Long,
+    val today: LocalDate,
+    val zone: java.time.ZoneId,
+    val use24Hour: Boolean,
+    val locale: Locale,
+    val widgetBackground: Int
+)
+
+/** "2:00 – 3:00 PM · Avondale": an event's one detail line, honouring "Show location". */
+private fun eventMeta(event: CalendarEvent, config: WidgetConfig, lc: ListContext): String {
+    val time = if (event.allDay) null
+        else AgendaFormat.timeRange(event.dtStart, event.dtEnd, false, lc.zone, lc.use24Hour, lc.locale)
+    val location = if (config.showLocation) event.location else null
+    return AgendaFormat.metaLine(time, location)
 }
 
 /**
- * GCal Style 2's month title: "December" in the header's own style with the year beside it.
- * It is a list item, so it scrolls with the events and never names the wrong month. With
+ * Every list style's month title: "December" in the header's own style with the year beside
+ * it. It is a list item, so it scrolls with the events and never names the wrong month. With
  * [endReserve] it is the first item and shares the floating buttons' line (FloatingHeader);
  * otherwise it marks a month change further down the list.
  */
 @Composable
-private fun MonthTitleGcalLeft(date: LocalDate, config: WidgetConfig, endReserve: Dp?) {
+private fun MonthTitle(date: LocalDate, config: WidgetConfig, endReserve: Dp?) {
     val locale = Locale.getDefault()
     val modifier = if (endReserve != null) {
         GlanceModifier
@@ -745,104 +856,157 @@ private fun MonthTitleGcalLeft(date: LocalDate, config: WidgetConfig, endReserve
     }
 }
 
+/** "TODAY  Tue, Dec 1": Standard and GCal Style 1's day header always carries its date. */
 @Composable
-private fun DayHeader(date: LocalDate, config: WidgetConfig) {
-    val today = LocalDate.now()
-    val label = when (date) {
-        today -> "TODAY"
-        today.plusDays(1) -> "TOMORROW"
-        else -> date.dayOfWeek.getDisplayName(JvmTextStyle.SHORT, Locale.getDefault()).uppercase() +
-            ", " + date.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault())).uppercase()
+private fun DayHeader(date: LocalDate, config: WidgetConfig, lc: ListContext) {
+    val (lead, detail) = AgendaFormat.dayHeader(date, lc.today, lc.locale)
+    Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = lead,
+            style = TextStyle(
+                color = if (date == lc.today) GlanceTheme.colors.primary else GlanceTheme.colors.onSurface,
+                fontSize = (12 * config.typographyScale.subheaderScale).sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = config.glanceFont(FontCategory.WEEKDAY_HEADER)
+            ),
+            maxLines = 1
+        )
+        Spacer(modifier = GlanceModifier.width(6.dp))
+        Text(
+            text = detail,
+            style = TextStyle(
+                color = GlanceTheme.colors.onSurfaceVariant,
+                fontSize = (12 * config.typographyScale.subheaderScale).sp,
+                fontWeight = FontWeight.Medium,
+                fontFamily = config.glanceFont(FontCategory.WEEKDAY_HEADER)
+            ),
+            maxLines = 1
+        )
     }
+}
+
+/** GCal Style 2's week divider, e.g. "DEC 27 – JAN 2", lined up with the chips. */
+@Composable
+private fun WeekLabel(weekStart: LocalDate, config: WidgetConfig, lc: ListContext) {
     Text(
-        text = label,
+        text = AgendaFormat.weekLabel(weekStart, lc.locale),
         style = TextStyle(
-            color = GlanceTheme.colors.secondary,
-            fontSize = (11 * config.typographyScale.subheaderScale).sp,
-            fontWeight = FontWeight.Bold,
+            color = GlanceTheme.colors.onSurfaceVariant,
+            fontSize = (12 * config.typographyScale.subheaderScale).sp,
+            fontWeight = FontWeight.Medium,
             fontFamily = config.glanceFont(FontCategory.WEEKDAY_HEADER)
         ),
-        modifier = GlanceModifier
-            .fillMaxWidth()
-            .padding(start = 4.dp, top = 16.dp, bottom = 2.dp)
+        modifier = GlanceModifier.fillMaxWidth().padding(start = 60.dp, top = 10.dp, bottom = 2.dp)
     )
 }
 
+/** Today's "now" marker between past and upcoming events: a dot and a 2dp bar. */
 @Composable
-private fun EventChip(event: CalendarEvent, config: WidgetConfig, context: Context) {
+private fun NowLine(startPadding: Dp) {
+    Row(
+        modifier = GlanceModifier.fillMaxWidth().padding(start = startPadding, top = 2.dp, bottom = 2.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = GlanceModifier.size(10.dp).background(GlanceTheme.colors.error).cornerRadius(5.dp)
+        ) {}
+        Box(
+            modifier = GlanceModifier.defaultWeight().height(2.dp).background(GlanceTheme.colors.error)
+        ) {}
+    }
+}
+
+/**
+ * The small trailing icons every chip shares: a camera for a meeting link (only when there
+ * is no place to show) and a map pin that opens Maps, kept on a 32dp touch target.
+ */
+@Composable
+private fun ChipIcons(event: CalendarEvent, tint: ColorProvider) {
+    if (event.meetingUrl != null && event.location == null) {
+        Spacer(modifier = GlanceModifier.width(6.dp))
+        Image(
+            provider = ImageProvider(R.drawable.ic_widget_video),
+            contentDescription = "Video call",
+            modifier = GlanceModifier.size(18.dp),
+            colorFilter = ColorFilter.tint(tint)
+        )
+    }
+    if (event.location != null) {
+        Spacer(modifier = GlanceModifier.width(2.dp))
+        val pinModifier = if (event.mapsQuery != null) {
+            GlanceModifier.size(32.dp).clickable(actionStartActivity(WidgetClickActions.mapsIntent(event.mapsQuery)))
+        } else {
+            GlanceModifier.size(32.dp)
+        }
+        Box(modifier = pinModifier, contentAlignment = Alignment.Center) {
+            Image(
+                provider = ImageProvider(R.drawable.ic_map_pin),
+                contentDescription = if (event.mapsQuery != null) "Open in Maps" else null,
+                modifier = GlanceModifier.size(18.dp),
+                colorFilter = ColorFilter.tint(tint)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EventChip(event: CalendarEvent, config: WidgetConfig, lc: ListContext) {
     when (config.widgetStyle) {
-        WidgetStyle.GCAL -> EventChipGcal(event, config, context)
-        WidgetStyle.AGENDA, WidgetStyle.GCAL_LEFT -> EventChipAgenda(event, config, context)
+        WidgetStyle.GCAL -> EventChipGcal(event, config, lc)
+        WidgetStyle.AGENDA, WidgetStyle.GCAL_LEFT -> EventChipAgenda(event, config, lc)
         WidgetStyle.DENSITY -> error("DENSITY must not reach EventChip")
     }
 }
 
+/**
+ * Standard's event row: a colour bar that stretches with the row, the title, then one
+ * "time · place" line. A finished event keeps its row but fades its bar and title.
+ */
 @Composable
-private fun EventChipAgenda(event: CalendarEvent, config: WidgetConfig, context: Context) {
-    val intent = WidgetClickActions.eventIntent(event, config)
-    val timeLabel = eventTimeLabel(event)
-    val hasDetail = (config.showLocation && event.location != null && event.mapsQuery != null) ||
-            (config.showDescription && event.description != null && config.maxDetailLines > 0)
-    val bottomPad = if (hasDetail) 6.dp else 3.dp
+private fun EventChipAgenda(event: CalendarEvent, config: WidgetConfig, lc: ListContext) {
+    val past = AgendaFormat.isPast(event, lc.nowMillis)
+    val barColor = if (past) AgendaFormat.mix(event.displayColor, lc.widgetBackground, AgendaFormat.PAST_COLOR_WEIGHT)
+        else event.displayColor
+    val meta = eventMeta(event, config, lc)
 
     Row(
         modifier = GlanceModifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = bottomPad, start = 4.dp, end = 4.dp)
-            .clickable(actionStartActivity(intent)),
+            .padding(horizontal = 4.dp, vertical = 5.dp)
+            .clickable(actionStartActivity(WidgetClickActions.eventIntent(event, config))),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = GlanceModifier
-                .width(3.dp)
-                .height(36.dp)
-                .background(ColorProvider(androidx.compose.ui.graphics.Color(event.displayColor)))
+                .width(4.dp)
+                .fillMaxHeight()
+                .background(ColorProvider(androidx.compose.ui.graphics.Color(barColor)))
+                .cornerRadius(2.dp)
         ) {}
-
-        Spacer(modifier = GlanceModifier.width(6.dp))
-
+        Spacer(modifier = GlanceModifier.width(10.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = timeLabel,
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = (11 * config.typographyScale.eventTimeScale).sp,
-                        fontFamily = config.glanceFont(FontCategory.EVENT_TIME)
-                    )
-                )
-                if (event.meetingUrl != null) {
-                    Spacer(modifier = GlanceModifier.width(4.dp))
-                    Text(
-                        text = "• VIDEO",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.primary,
-                            fontSize = (10 * config.typographyScale.eventTimeScale).sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = config.glanceFont(FontCategory.EVENT_TIME)
-                        )
-                    )
-                }
-            }
             Text(
                 text = event.title,
                 style = TextStyle(
-                    color = GlanceTheme.colors.onSurface,
+                    color = if (past) GlanceTheme.colors.onSurfaceVariant else GlanceTheme.colors.onSurface,
                     fontSize = (14 * config.typographyScale.eventNameScale).sp,
                     fontWeight = FontWeight.Medium,
                     fontFamily = config.glanceFont(FontCategory.EVENT_NAME)
                 ),
                 maxLines = config.maxTitleLines
             )
-            if (config.showLocation && event.location != null && event.mapsQuery != null) {
+            if (meta.isNotEmpty()) {
                 Text(
-                    text = event.location,
+                    text = meta,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = (11 * config.typographyScale.detailScale).sp,
-                        fontFamily = config.glanceFont(FontCategory.DETAIL)
+                        fontSize = (12 * config.typographyScale.eventTimeScale).sp,
+                        fontFamily = config.glanceFont(FontCategory.EVENT_TIME)
                     ),
-                    maxLines = config.maxDetailLines.coerceAtLeast(1)
+                    maxLines = 1
                 )
             }
             if (config.showDescription && event.description != null && config.maxDetailLines > 0) {
@@ -857,149 +1021,142 @@ private fun EventChipAgenda(event: CalendarEvent, config: WidgetConfig, context:
                 )
             }
         }
-
-        if (event.location != null) {
-            Spacer(modifier = GlanceModifier.width(4.dp))
-            val pinModifier = if (event.mapsQuery != null)
-                GlanceModifier.size(32.dp).clickable(actionStartActivity(WidgetClickActions.mapsIntent(event.mapsQuery)))
-            else
-                GlanceModifier.size(32.dp)
-            Image(
-                provider = ImageProvider(R.drawable.ic_map_pin),
-                contentDescription = null,
-                modifier = pinModifier,
-                colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant)
-            )
-        }
+        ChipIcons(event, GlanceTheme.colors.onSurfaceVariant)
     }
 }
 
+/**
+ * A filled event chip (GCal Style 1 and 2): title first, then one "time · place" line, in
+ * whichever of near-black or white reads better on the chip. A finished event's chip is
+ * pre-mixed into the widget background.
+ */
 @Composable
-private fun EventChipGcal(event: CalendarEvent, config: WidgetConfig, context: Context) {
-    val intent = WidgetClickActions.eventIntent(event, config)
-    val timeLabel = eventTimeLabel(event)
-    val dark = ColorMath.isDark(event.displayColor)
-    // Pre-multiplied colors avoid alpha compositing issues in RemoteViews
-    val textPrimary = ColorProvider(
-        if (dark) androidx.compose.ui.graphics.Color.White
-        else androidx.compose.ui.graphics.Color.Black
-    )
-    val textSecondary = ColorProvider(
-        if (dark) androidx.compose.ui.graphics.Color(0xCCFFFFFF.toInt())
-        else androidx.compose.ui.graphics.Color(0xCC000000.toInt())
-    )
-    val hasDetail = (config.showLocation && event.location != null && event.mapsQuery != null) ||
-            (config.showDescription && event.description != null && config.maxDetailLines > 0)
-    val innerBottomPad = if (hasDetail) 5.dp else 3.dp
+private fun FilledChip(event: CalendarEvent, config: WidgetConfig, lc: ListContext, outer: GlanceModifier) {
+    val past = AgendaFormat.isPast(event, lc.nowMillis)
+    val chipColor = if (past) AgendaFormat.mix(event.displayColor, lc.widgetBackground, AgendaFormat.PAST_COLOR_WEIGHT)
+        else event.displayColor
+    val ink = ColorProvider(androidx.compose.ui.graphics.Color(AgendaFormat.ink(chipColor)))
+    val meta = eventMeta(event, config, lc)
 
     Row(
-        modifier = GlanceModifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp)
-            .background(ColorProvider(androidx.compose.ui.graphics.Color(event.displayColor)))
-            .cornerRadius(8.dp)
-            .clickable(actionStartActivity(intent))
-            .padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = innerBottomPad),
+        modifier = outer
+            .background(ColorProvider(androidx.compose.ui.graphics.Color(chipColor)))
+            .cornerRadius(10.dp)
+            .clickable(actionStartActivity(WidgetClickActions.eventIntent(event, config)))
+            .padding(start = 10.dp, end = if (event.location != null) 2.dp else 10.dp, top = 6.dp, bottom = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = GlanceModifier.defaultWeight()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = timeLabel,
-                    style = TextStyle(color = textSecondary, fontSize = (10 * config.typographyScale.eventTimeScale).sp, fontFamily = config.glanceFont(FontCategory.EVENT_TIME))
-                )
-                if (event.meetingUrl != null) {
-                    Spacer(modifier = GlanceModifier.width(4.dp))
-                    Text(
-                        text = "• VIDEO",
-                        style = TextStyle(color = textPrimary, fontSize = (10 * config.typographyScale.eventTimeScale).sp, fontWeight = FontWeight.Bold, fontFamily = config.glanceFont(FontCategory.EVENT_TIME))
-                    )
-                }
-            }
             Text(
                 text = event.title,
                 style = TextStyle(
-                    color = textPrimary,
+                    color = ink,
                     fontSize = (14 * config.typographyScale.eventNameScale).sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = config.glanceFont(FontCategory.EVENT_NAME)
                 ),
                 maxLines = config.maxTitleLines
             )
-            if (config.showLocation && event.location != null && event.mapsQuery != null) {
+            if (meta.isNotEmpty()) {
                 Text(
-                    text = event.location,
-                    style = TextStyle(color = textSecondary, fontSize = (11 * config.typographyScale.detailScale).sp, fontFamily = config.glanceFont(FontCategory.DETAIL)),
-                    maxLines = config.maxDetailLines.coerceAtLeast(1)
+                    text = meta,
+                    style = TextStyle(
+                        color = ink,
+                        fontSize = (12 * config.typographyScale.eventTimeScale).sp,
+                        fontFamily = config.glanceFont(FontCategory.EVENT_TIME)
+                    ),
+                    maxLines = 1
                 )
             }
             if (config.showDescription && event.description != null && config.maxDetailLines > 0) {
                 Text(
                     text = event.description,
-                    style = TextStyle(color = textSecondary, fontSize = (11 * config.typographyScale.detailScale).sp, fontFamily = config.glanceFont(FontCategory.DETAIL)),
+                    style = TextStyle(
+                        color = ink,
+                        fontSize = (11 * config.typographyScale.detailScale).sp,
+                        fontFamily = config.glanceFont(FontCategory.DETAIL)
+                    ),
                     maxLines = config.maxDetailLines
                 )
             }
         }
-
-        if (event.location != null) {
-            Spacer(modifier = GlanceModifier.width(4.dp))
-            val pinModifier = if (event.mapsQuery != null)
-                GlanceModifier.size(32.dp).clickable(actionStartActivity(WidgetClickActions.mapsIntent(event.mapsQuery)))
-            else
-                GlanceModifier.size(32.dp)
-            Image(
-                provider = ImageProvider(R.drawable.ic_map_pin),
-                contentDescription = null,
-                modifier = pinModifier,
-                colorFilter = ColorFilter.tint(textSecondary)
-            )
-        }
+        ChipIcons(event, ink)
     }
 }
 
+/** GCal Style 1: full-width filled chips under each day header, 6dp apart. */
+@Composable
+private fun EventChipGcal(event: CalendarEvent, config: WidgetConfig, lc: ListContext) {
+    FilledChip(event, config, lc, GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp))
+}
+
+/**
+ * GCal Style 2's day: a 48dp date rail (weekday, then the date, today's in a filled circle,
+ * and a month tag on the first day shown in a new month) beside that day's chips, with
+ * today's now line between its past and upcoming events.
+ */
 @Composable
 private fun DayGroupGcalLeft(
     date: LocalDate,
     events: List<CalendarEvent>,
     config: WidgetConfig,
-    context: Context
+    lc: ListContext,
+    monthTag: String?
 ) {
-    val today = LocalDate.now()
-    val isToday = date == today
-    val dayAbbr = date.dayOfWeek.getDisplayName(JvmTextStyle.SHORT, Locale.getDefault()).take(3)
+    val isToday = date == lc.today
+    val dayAbbr = date.dayOfWeek.getDisplayName(JvmTextStyle.SHORT, lc.locale).take(3).uppercase(lc.locale)
     val dateNum = date.dayOfMonth.toString()
+    val nowIndex = if (isToday) AgendaFormat.nowLineIndex(events, lc.nowMillis) else null
 
-    val verticalPad = if (events.isEmpty()) 3.dp else 8.dp
+    val verticalPad = if (events.isEmpty()) 3.dp else 6.dp
     Row(
         modifier = GlanceModifier.fillMaxWidth().padding(vertical = verticalPad, horizontal = 4.dp),
         verticalAlignment = Alignment.Top
     ) {
         Column(
-            modifier = GlanceModifier.width(52.dp).padding(end = 4.dp),
+            modifier = GlanceModifier.width(48.dp).padding(end = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (monthTag != null) {
+                Box(
+                    modifier = GlanceModifier
+                        .background(GlanceTheme.colors.primaryContainer)
+                        .cornerRadius(6.dp)
+                        .padding(horizontal = 5.dp)
+                ) {
+                    Text(
+                        text = monthTag,
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onPrimaryContainer,
+                            fontSize = (10 * config.typographyScale.subheaderScale).sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = config.glanceFont(FontCategory.WEEKDAY_HEADER)
+                        )
+                    )
+                }
+            }
             Text(
                 text = dayAbbr,
                 style = TextStyle(
-                    color = GlanceTheme.colors.secondary,
+                    color = if (isToday) GlanceTheme.colors.primary else GlanceTheme.colors.onSurfaceVariant,
                     fontSize = (11 * config.typographyScale.subheaderScale).sp,
+                    fontWeight = FontWeight.Medium,
                     fontFamily = config.glanceFont(FontCategory.WEEKDAY_HEADER)
                 )
             )
             if (isToday) {
                 Box(
                     modifier = GlanceModifier
-                        .size(32.dp)
+                        .size(34.dp)
                         .background(GlanceTheme.colors.primary)
-                        .cornerRadius(16.dp),
+                        .cornerRadius(17.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = dateNum,
                         style = TextStyle(
                             color = GlanceTheme.colors.onPrimary,
-                            fontSize = (14 * config.typographyScale.dateHeaderScale).sp,
+                            fontSize = (16 * config.typographyScale.dateHeaderScale).sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = config.glanceFont(FontCategory.DATE_HEADER)
                         )
@@ -1010,8 +1167,8 @@ private fun DayGroupGcalLeft(
                     text = dateNum,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurface,
-                        fontSize = (18 * config.typographyScale.dateHeaderScale).sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = (20 * config.typographyScale.dateHeaderScale).sp,
+                        fontWeight = FontWeight.Medium,
                         fontFamily = config.glanceFont(FontCategory.DATE_HEADER)
                     )
                 )
@@ -1019,106 +1176,13 @@ private fun DayGroupGcalLeft(
         }
 
         Column(modifier = GlanceModifier.defaultWeight()) {
-            events.forEach { event ->
-                EventChipGcalLeftItem(event, config, context)
+            events.forEachIndexed { index, event ->
+                if (index == nowIndex) NowLine(startPadding = 0.dp)
+                FilledChip(event, config, lc, GlanceModifier.fillMaxWidth().padding(bottom = 6.dp))
             }
+            if (nowIndex == events.size) NowLine(startPadding = 0.dp)
         }
     }
-}
-
-@Composable
-private fun EventChipGcalLeftItem(event: CalendarEvent, config: WidgetConfig, context: Context) {
-    val intent = WidgetClickActions.eventIntent(event, config)
-    val timeLabel = eventTimeRangeLabel(event)
-    val dark = ColorMath.isDark(event.displayColor)
-    val textPrimary = ColorProvider(
-        if (dark) androidx.compose.ui.graphics.Color.White
-        else androidx.compose.ui.graphics.Color.Black
-    )
-    val textSecondary = ColorProvider(
-        if (dark) androidx.compose.ui.graphics.Color(0xCCFFFFFF.toInt())
-        else androidx.compose.ui.graphics.Color(0xCC000000.toInt())
-    )
-    val hasDetail = (config.showLocation && event.location != null && event.mapsQuery != null) ||
-            (config.showDescription && event.description != null && config.maxDetailLines > 0)
-    val innerBottomPad = if (hasDetail) 5.dp else 3.dp
-
-    Row(
-        modifier = GlanceModifier
-            .fillMaxWidth()
-            .padding(bottom = 12.dp)
-            .background(ColorProvider(androidx.compose.ui.graphics.Color(event.displayColor)))
-            .cornerRadius(8.dp)
-            .clickable(actionStartActivity(intent))
-            .padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = innerBottomPad),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(
-                text = event.title,
-                style = TextStyle(
-                    color = textPrimary,
-                    fontSize = (14 * config.typographyScale.eventNameScale).sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = config.glanceFont(FontCategory.EVENT_NAME)
-                ),
-                maxLines = config.maxTitleLines
-            )
-            if (!event.allDay) {
-                Text(
-                    text = timeLabel,
-                    style = TextStyle(
-                        color = textSecondary,
-                        fontSize = (11 * config.typographyScale.eventTimeScale).sp,
-                        fontFamily = config.glanceFont(FontCategory.EVENT_TIME)
-                    )
-                )
-            }
-            if (config.showLocation && event.location != null && event.mapsQuery != null) {
-                Text(
-                    text = event.location,
-                    style = TextStyle(color = textSecondary, fontSize = (11 * config.typographyScale.detailScale).sp, fontFamily = config.glanceFont(FontCategory.DETAIL)),
-                    maxLines = config.maxDetailLines.coerceAtLeast(1)
-                )
-            }
-            if (config.showDescription && event.description != null && config.maxDetailLines > 0) {
-                Text(
-                    text = event.description,
-                    style = TextStyle(color = textSecondary, fontSize = (11 * config.typographyScale.detailScale).sp, fontFamily = config.glanceFont(FontCategory.DETAIL)),
-                    maxLines = config.maxDetailLines
-                )
-            }
-        }
-
-        if (event.location != null) {
-            Spacer(modifier = GlanceModifier.width(4.dp))
-            val pinModifier = if (event.mapsQuery != null)
-                GlanceModifier.size(32.dp).clickable(actionStartActivity(WidgetClickActions.mapsIntent(event.mapsQuery)))
-            else
-                GlanceModifier.size(32.dp)
-            Image(
-                provider = ImageProvider(R.drawable.ic_map_pin),
-                contentDescription = null,
-                modifier = pinModifier,
-                colorFilter = ColorFilter.tint(textSecondary)
-            )
-        }
-    }
-}
-
-private fun eventTimeLabel(event: CalendarEvent): String =
-    if (event.allDay) "All day"
-    else java.time.Instant.ofEpochMilli(event.dtStart)
-        .atZone(java.time.ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
-
-private fun eventTimeRangeLabel(event: CalendarEvent): String {
-    if (event.allDay) return "All day"
-    val zone = java.time.ZoneId.systemDefault()
-    val fmt = DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault())
-    val start = java.time.Instant.ofEpochMilli(event.dtStart).atZone(zone).format(fmt)
-    val end = java.time.Instant.ofEpochMilli(event.dtEnd).atZone(zone).format(fmt)
-    return "$start–$end"
 }
 
 @Composable
